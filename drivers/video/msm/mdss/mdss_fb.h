@@ -156,12 +156,6 @@ struct msm_fb_backup_type {
 	struct mdp_display_commit disp_commit;
 };
 
-struct msm_fb_fps_info {
-	u32 frame_count;
-	ktime_t last_sampled_time_us;
-	u32 measured_fps;
-};
-
 struct msm_fb_data_type {
 	u32 key;
 	u32 index;
@@ -178,7 +172,6 @@ struct msm_fb_data_type {
 	struct fb_info *fbi;
 
 	int idle_time;
-	struct msm_fb_fps_info fps_info;
 	struct delayed_work idle_notify_work;
 
 	int op_enable;
@@ -263,48 +256,8 @@ static inline void mdss_fb_update_notify_update(struct msm_fb_data_type *mfd)
 		mutex_unlock(&mfd->no_update.lock);
 	}
 }
-#ifdef CONFIG_FB_MSM_CAMERA_CSC
-extern u8 csc_update;
-extern u8 csc_change;
-#endif
 
-#if defined (CONFIG_FB_MSM_MDSS_DBG_SEQ_TICK)
-
-enum{
-	COMMIT,
-	KICKOFF,
-	PP_DONE
-};
-
-struct mdss_tick_debug {
-	u64 commit[10];
-	u64 kickoff[10];
-	u64 pingpong_done[10];
-	u8 commit_cnt;
-	u8 kickoff_cnt;
-	u8 pingpong_done_cnt;
-};
-void mdss_dbg_tick_save(int op_name);
-
-#endif
-
-#if defined(CONFIG_FB_MSM_MIPI_SAMSUNG_OCTA_CMD_WQHD_PT_PANEL)
-enum TE_SETTING {
-	TE_SET_INIT = -1,
-	TE_SET_READY,
-	TE_SET_START,
-	TE_SET_DONE,
-	TE_SET_FAIL,
-};
-#endif
-
-extern int boot_mode_lpm, boot_mode_recovery;
-static inline void mdss_fb_init_fps_info(struct msm_fb_data_type *mfd)
-{
-	memset(&mfd->fps_info, 0, sizeof(mfd->fps_info));
-}
 int mdss_fb_get_phys_info(unsigned long *start, unsigned long *len, int fb_num);
-int mdss_fb_get_first_cmt_flag(void);
 void mdss_fb_set_backlight(struct msm_fb_data_type *mfd, u32 bkl_lvl);
 void mdss_fb_update_backlight(struct msm_fb_data_type *mfd);
 void mdss_fb_wait_for_fence(struct msm_sync_pt_data *sync_pt_data);
@@ -314,5 +267,4 @@ struct sync_fence *mdss_fb_sync_get_fence(struct sw_sync_timeline *timeline,
 int mdss_fb_register_mdp_instance(struct msm_mdp_interface *mdp);
 int mdss_fb_dcm(struct msm_fb_data_type *mfd, int req_state);
 int mdss_fb_suspres_panel(struct device *dev, void *data);
-void mdss_fb_calc_fps(struct msm_fb_data_type *mfd);
 #endif /* MDSS_FB_H */

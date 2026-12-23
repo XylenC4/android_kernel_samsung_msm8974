@@ -1147,39 +1147,9 @@ static int mdss_dsi_cmd_dma_tx(struct mdss_dsi_ctrl_pdata *ctrl,
 
 	ret = wait_for_completion_timeout(&ctrl->dma_comp,
 				msecs_to_jiffies(DMA_TX_TIMEOUT));
-
-	if (ret <= 0) {
-		u32 reg_val, status, mask;
-
-		reg_val = MIPI_INP(ctrl->ctrl_base + 0x0110);/* DSI_INTR_CTRL */
-		mask = reg_val & DSI_INTR_CMD_DMA_DONE_MASK;
-		status = mask & reg_val;
-		if (status) {
-			pr_warn("dma tx done but irq not triggered\n");
-			reg_val &= DSI_INTR_MASK_ALL;
-			/* clear CMD DMA isr only */
-			reg_val |= DSI_INTR_CMD_DMA_DONE;
-			MIPI_OUTP(ctrl->ctrl_base + 0x0110, reg_val);
-			mdss_dsi_disable_irq_nosync(ctrl, DSI_MDP_TERM);
-			complete(&ctrl->dma_comp);
-			ret = 1;
-		}
-	}
-
-	if (ret == 0) {
-		pr_err("dma tx timeout!!\n");
-			mdss_dsi_debug_check_te(pdata);
-#if defined(CONFIG_FB_MSM_MDSS_DSI_DBG)  /*test*/
-			dumpreg();
-			mdp5_dump_regs();
-			mdss_dsi_dump_power_clk(&ctrl->panel_data, 0);
-			mdss_mdp_dump_power_clk();
-			mdss_mdp_debug_bus();
-			xlog_dump();
-			panic("mdss_dsi_cmd_dma_tx timeout");
-#endif
+	if (ret == 0)
 		ret = -ETIMEDOUT;
-	} else
+	else
 		ret = tp->len;
 
 	if (ctrl->dmap_iommu_map) {
@@ -1487,10 +1457,7 @@ static int dsi_event_thread(void *data)
 	spin_lock_init(&ev->event_lock);
 
 	while (1) {
-		while (wait_event_interruptible(ev->event_q,
-			(ev->event_pndx != ev->event_gndx) ||
-			kthread_should_stop()) != 0);
-
+		wait_event(ev->event_q, (ev->event_pndx != ev->event_gndx));
 		spin_lock_irqsave(&ev->event_lock, flag);
 		evq = &ev->todo_list[ev->event_gndx++];
 		todo = evq->todo;

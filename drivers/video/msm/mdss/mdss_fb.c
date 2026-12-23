@@ -52,13 +52,6 @@
 #include <mach/iommu_domains.h>
 #include <mach/msm_memtypes.h>
 
-#ifdef CONFIG_STATE_NOTIFIER
-#include <linux/state_notifier.h>
-#endif
-#ifdef CONFIG_POWERSUSPEND
-#include <linux/powersuspend.h>
-#endif
-
 #include "mdss_fb.h"
 #include "mdss_mdp_splash_logo.h"
 #include "mdss_mdp.h"
@@ -79,12 +72,6 @@ static u32 mdss_fb_pseudo_palette[16] = {
 	0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff,
 	0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff
 };
-
-/*
- * Time period for fps calulation in micro seconds.
- * Default value is set to 1 sec.
- */
-#define MDP_TIME_PERIOD_CALC_FPS_US	1000000
 
 static struct msm_mdp_interface *mdp_instance;
 
@@ -439,21 +426,6 @@ static void __mdss_fb_idle_notify_work(struct work_struct *work)
 	sysfs_notify(&mfd->fbi->dev->kobj, NULL, "idle_notify");
 }
 
-static ssize_t mdss_fb_get_fps_info(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct fb_info *fbi = dev_get_drvdata(dev);
-	struct msm_fb_data_type *mfd = fbi->par;
-	unsigned int fps_int , fps_float;
-
-	if (!mfd->panel_power_on)
-		mfd->fps_info.measured_fps = 0;
-	fps_int = (unsigned int) mfd->fps_info.measured_fps;
-	fps_float = do_div(fps_int, 10);
-	return scnprintf(buf, PAGE_SIZE, "%d.%d\n", fps_int, fps_float);
-
-}
-
 static ssize_t mdss_fb_get_idle_time(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
@@ -613,7 +585,6 @@ static DEVICE_ATTR(idle_time, S_IRUGO | S_IWUSR | S_IWGRP,
 static DEVICE_ATTR(idle_notify, S_IRUGO, mdss_fb_get_idle_notify, NULL);
 static DEVICE_ATTR(msm_fb_panel_info, S_IRUGO, mdss_fb_get_panel_info, NULL);
 static DEVICE_ATTR(rgb, S_IRUGO | S_IWUSR | S_IWGRP, mdss_get_rgb, mdss_set_rgb);
-static DEVICE_ATTR(measured_fps, S_IRUGO,	mdss_fb_get_fps_info, NULL);
 
 static struct attribute *mdss_fb_attrs[] = {
 	&dev_attr_msm_fb_type.attr,
@@ -623,7 +594,6 @@ static struct attribute *mdss_fb_attrs[] = {
 	&dev_attr_idle_notify.attr,
 	&dev_attr_msm_fb_panel_info.attr,
 	&dev_attr_rgb.attr,
-	&dev_attr_measured_fps.attr,
 	NULL,
 };
 
@@ -720,8 +690,6 @@ static int mdss_fb_probe(struct platform_device *pdev)
 			return rc;
 		}
 	}
-
-    mdss_fb_init_fps_info(mfd);
 
 	rc = pm_runtime_set_active(mfd->fbi->dev);
 	if (rc < 0)
@@ -1165,125 +1133,17 @@ static int mdss_fb_blank_sub(int blank_mode, struct fb_info *info,
 	return ret;
 }
 
-/* Low-power doze (always-on display) on panels that support it; 0 = old behaviour */
-static bool mdss_fb_doze_lowpower = true;
-module_param_named(doze_lowpower, mdss_fb_doze_lowpower, bool, 0644);
-
-/**
- * mdss_fb_doze_blank_mode() - maps Android's doze power modes for the panel.
- *
- * The HWC asks for FB_BLANK_NORMAL in DOZE and FB_BLANK_VSYNC_SUSPEND in
- * DOZE_SUSPEND, which used to power the panel off. On a panel with a doze
- * hook (panel_info.alpm_event) the panel now stays on and is marked as
- * dozing, so a system suspend keeps it lit from its frame memory while the
- * SoC sleeps (see samsung_doze_event()). Any other blank mode ends doze.
- *
- * @mfd: framebuffer data
- * @blank_mode: the FB_BLANK_* mode userspace asked for
- * @return the blank mode to apply
- */
-static int mdss_fb_doze_blank_mode(struct msm_fb_data_type *mfd, int blank_mode)
-{
-	struct mdss_panel_data *pdata = dev_get_platdata(&mfd->pdev->dev);
-	struct mdss_panel_info *pinfo;
-	bool doze = blank_mode == FB_BLANK_NORMAL ||
-		    blank_mode == FB_BLANK_VSYNC_SUSPEND;
-
-	if (!pdata || !pdata->panel_info.alpm_event)
-		return blank_mode;
-	pinfo = &pdata->panel_info;
-
-	if (doze && mdss_fb_doze_lowpower) {
-		if (!pinfo->alpm_event(CHECK_CURRENT_STATUS))
-			pr_info("%s: doze %d: panel stays lit while suspended\n",
-				__func__, blank_mode);
-		pinfo->alpm_event(ALPM_MODE_ON);
-		if (mfd->panel_power_on)
-			pinfo->alpm_event(STORE_CURRENT_STATUS);
-		return FB_BLANK_UNBLANK;
-	}
-
-	if (pinfo->alpm_event(CHECK_CURRENT_STATUS) ||
-	    pinfo->alpm_event(CHECK_PREVIOUS_STATUS)) {
-		pr_info("%s: leaving doze (blank mode %d)\n", __func__,
-			blank_mode);
-		/*
-		 * Doze -> on with the panel still lit: mdss_dsi_panel_on() won't
-		 * run, so tell the screen-state listeners the screen is on here.
-		 * A suspend in doze marked the screen off (panel_off), and the
-		 * Adreno governor then kept the GPU at its lowest clock with the
-		 * screen on until the next real off -> on.
-		 */
-		if (blank_mode == FB_BLANK_UNBLANK && mfd->panel_power_on) {
-#ifdef CONFIG_STATE_NOTIFIER
-			state_resume();
-#endif
-#ifdef CONFIG_POWERSUSPEND
-			set_power_suspend_state_panel_hook(POWER_SUSPEND_INACTIVE);
-#endif
-		}
-	}
-	pinfo->alpm_event(CLEAR_MODE_STATUS);
-	/* Kill switch off: keep the panel on in doze, as Android expects */
-	return doze ? FB_BLANK_UNBLANK : blank_mode;
-}
-
 static int mdss_fb_blank(int blank_mode, struct fb_info *info)
 {
 	struct mdss_panel_data *pdata;
 	struct msm_fb_data_type *mfd = (struct msm_fb_data_type *)info->par;
-#if (defined(CONFIG_MACH_S3VE3G_EUR) || defined(CONFIG_MACH_VICTOR3GDSDTV_LTN)) && defined(CONFIG_ESD_ERR_FG_RECOVERY)
-	static int nblank_mode = FB_BLANK_UNBLANK;
-	static int final_state = -1;
-	int ret;
 
-	mutex_lock(&esd_lock);
-
-	printk("%s : nblank_mode[%d], blank_mode[%d], final_state[%d], esd_active[%d]\n", __func__, nblank_mode, blank_mode, final_state, info->esd_active);
-	if(info->esd_active) {
-		if(nblank_mode == FB_BLANK_POWERDOWN) {
-//			if(final_state == FB_BLANK_UNBLANK)
-//				goto NEXT_STEP1;
-//			final_state = blank_mode;
-			if(blank_mode == FB_BLANK_UNBLANK)
-				final_state = -1;
-			mutex_unlock(&esd_lock);
-			return 0;
-		} else if(nblank_mode == FB_BLANK_UNBLANK) {
-			if(final_state == FB_BLANK_POWERDOWN && blank_mode == FB_BLANK_POWERDOWN) {
-				nblank_mode = blank_mode;
-				mutex_unlock(&esd_lock);
-				return 0;
-			}
-
-			if(blank_mode == FB_BLANK_UNBLANK)
-				final_state = -1;
-			else if(blank_mode == FB_BLANK_POWERDOWN)
-				final_state = blank_mode;
-			goto NEXT_STEP2;
-		}
-	}
-
-//NEXT_STEP1:
-
-	if(blank_mode == FB_BLANK_UNBLANK || blank_mode == FB_BLANK_POWERDOWN) {
-		nblank_mode = blank_mode;
-//		final_state = -1;
-	}
-
-NEXT_STEP2:
-#endif
-	blank_mode = mdss_fb_doze_blank_mode(mfd, blank_mode);
 	mdss_fb_pan_idle(mfd);
 	if (mfd->op_enable == 0) {
 		if (blank_mode == FB_BLANK_UNBLANK)
 			mfd->suspend.panel_power_on = true;
 		else
 			mfd->suspend.panel_power_on = false;
-
-#if (defined(CONFIG_MACH_S3VE3G_EUR) || defined(CONFIG_MACH_VICTOR3GDSDTV_LTN)) && defined(CONFIG_ESD_ERR_FG_RECOVERY)
-		mutex_unlock(&esd_lock);
-#endif
 		return 0;
 	}
 	pr_debug("mode: %d\n", blank_mode);
@@ -1531,20 +1391,10 @@ static int mdss_fb_physical_mmap(struct fb_info *info,
 	u32 len = PAGE_ALIGN((start & ~PAGE_MASK) + info->fix.smem_len);
 	unsigned long off = vma->vm_pgoff << PAGE_SHIFT;
 	struct msm_fb_data_type *mfd = (struct msm_fb_data_type *)info->par;
-	int ret = 0;
 
 	if (!start) {
 		pr_warn("No framebuffer memory is allocated\n");
 		return -ENOMEM;
-	}
-
-	if ((vma->vm_end <= vma->vm_start) || (off >= len) ||
-		((vma->vm_end - vma->vm_start) > (len - off)))
-		return -EINVAL;
-	ret = mdss_fb_pan_idle(mfd);
-	if (ret) {
-		pr_err("Shutdown pending. Aborting operation\n");
-		return ret;
 	}
 
 	/* Set VM flags. */
@@ -2274,7 +2124,6 @@ static int __mdss_fb_sync_buf_done_callback(struct notifier_block *p,
 	case MDP_NOTIFY_FRAME_DONE:
 		pr_debug("%s: frame done\n", sync_pt_data->fence_name);
 		mdss_fb_signal_timeline(sync_pt_data);
-		mdss_fb_calc_fps(mfd);
 		break;
 	}
 
@@ -2493,15 +2342,9 @@ static int __mdss_fb_display_thread(void *data)
 				mfd->index);
 
 	while (1) {
-		ATRACE_BEGIN(__func__);
-		ret = wait_event_interruptible(mfd->commit_wait_q,
+		wait_event(mfd->commit_wait_q,
 				(atomic_read(&mfd->commits_pending) ||
 				 kthread_should_stop()));
-
-		if (ret) {
-			pr_debug("%s: interrupted", __func__);
-			continue;
-		}
 
 		if (kthread_should_stop())
 			break;
@@ -3261,34 +3104,4 @@ int mdss_fb_suspres_panel(struct device *dev, void *data)
 			event == MDSS_EVENT_RESUME ? "resume" : "suspend",
 			mfd->index, rc);
 	return rc;
-}
-
-/*
- * mdss_fb_calc_fps() - Calculates fps value.
- * @mfd   : frame buffer structure associated with fb device.
- *
- * This function is called at frame done. It counts the number
- * of frames done for every 1 sec. Stores the value in measured_fps.
- * measured_fps value is 10 times the calculated fps value.
- * For example, measured_fps= 594 for calculated fps of 59.4
- */
-void mdss_fb_calc_fps(struct msm_fb_data_type *mfd)
-{
-	ktime_t current_time_us;
-	u64 fps, diff_us;
-
-	current_time_us = ktime_get();
-	diff_us = (u64)ktime_us_delta(current_time_us,
-			mfd->fps_info.last_sampled_time_us);
-	mfd->fps_info.frame_count++;
-
-	if (diff_us >= MDP_TIME_PERIOD_CALC_FPS_US) {
-		fps = ((u64)mfd->fps_info.frame_count) * 10000000;
-		do_div(fps, diff_us);
-		mfd->fps_info.measured_fps = (unsigned int)fps;
-		pr_debug(" MDP_FPS for fb%d is %d.%d\n",
-			mfd->index, (unsigned int)fps/10, (unsigned int)fps%10);
-		mfd->fps_info.last_sampled_time_us = current_time_us;
-		mfd->fps_info.frame_count = 0;
-	}
 }
