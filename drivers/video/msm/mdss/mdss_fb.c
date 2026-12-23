@@ -14,6 +14,7 @@
  * GNU General Public License for more details.
  */
 
+#define MDP_TIME_PERIOD_CALC_FPS_US	1000000
 #define pr_fmt(fmt)	"%s: " fmt, __func__
 
 #include <linux/bootmem.h>
@@ -1178,48 +1179,8 @@ module_param_named(doze_lowpower, mdss_fb_doze_lowpower, bool, 0644);
  */
 static int mdss_fb_doze_blank_mode(struct msm_fb_data_type *mfd, int blank_mode)
 {
-	struct mdss_panel_data *pdata = dev_get_platdata(&mfd->pdev->dev);
-	struct mdss_panel_info *pinfo;
-	bool doze = blank_mode == FB_BLANK_NORMAL ||
-		    blank_mode == FB_BLANK_VSYNC_SUSPEND;
-
-	if (!pdata || !pdata->panel_info.alpm_event)
-		return blank_mode;
-	pinfo = &pdata->panel_info;
-
-	if (doze && mdss_fb_doze_lowpower) {
-		if (!pinfo->alpm_event(CHECK_CURRENT_STATUS))
-			pr_info("%s: doze %d: panel stays lit while suspended\n",
-				__func__, blank_mode);
-		pinfo->alpm_event(ALPM_MODE_ON);
-		if (mfd->panel_power_on)
-			pinfo->alpm_event(STORE_CURRENT_STATUS);
-		return FB_BLANK_UNBLANK;
-	}
-
-	if (pinfo->alpm_event(CHECK_CURRENT_STATUS) ||
-	    pinfo->alpm_event(CHECK_PREVIOUS_STATUS)) {
-		pr_info("%s: leaving doze (blank mode %d)\n", __func__,
-			blank_mode);
-		/*
-		 * Doze -> on with the panel still lit: mdss_dsi_panel_on() won't
-		 * run, so tell the screen-state listeners the screen is on here.
-		 * A suspend in doze marked the screen off (panel_off), and the
-		 * Adreno governor then kept the GPU at its lowest clock with the
-		 * screen on until the next real off -> on.
-		 */
-		if (blank_mode == FB_BLANK_UNBLANK && mfd->panel_power_on) {
-#ifdef CONFIG_STATE_NOTIFIER
-			state_resume();
-#endif
-#ifdef CONFIG_POWERSUSPEND
-			set_power_suspend_state_panel_hook(POWER_SUSPEND_INACTIVE);
-#endif
-		}
-	}
-	pinfo->alpm_event(CLEAR_MODE_STATUS);
-	/* Kill switch off: keep the panel on in doze, as Android expects */
-	return doze ? FB_BLANK_UNBLANK : blank_mode;
+	/* picassolte: LCD/eDP panel has no ALPM low-power mode */
+	return blank_mode;
 }
 
 static int mdss_fb_blank(int blank_mode, struct fb_info *info)
