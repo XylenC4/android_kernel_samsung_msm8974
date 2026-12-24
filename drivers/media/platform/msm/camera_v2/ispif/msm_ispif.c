@@ -529,8 +529,11 @@ static int msm_ispif_config(struct ispif_device *ispif,
 
 		vfe_intf = params->entries[i].vfe_intf;
 
-		CDBG("%s intftype %x, vfe_intf %d, csid %d\n", __func__,
-			intftype, vfe_intf, params->entries[i].csid);
+		pr_err("ISPIFDBG cfg i=%d/%d intftype %d vfe_intf %d csid %d num_cids %d cid0 %d crop %d num_vfe %d csid_ver 0x%x\n",
+			i, params->num, intftype, vfe_intf, params->entries[i].csid,
+			params->entries[i].num_cids, params->entries[i].cids[0],
+			params->entries[i].crop_enable, ispif->vfe_info.num_vfe,
+			ispif->csid_version);
 
 		if ((intftype >= INTF_MAX) ||
 			(vfe_intf >=  ispif->vfe_info.num_vfe) ||
@@ -892,6 +895,7 @@ static int msm_ispif_set_vfe_info(struct ispif_device *ispif,
 	struct msm_ispif_vfe_info *vfe_info)
 {
 	memcpy(&ispif->vfe_info, vfe_info, sizeof(struct msm_ispif_vfe_info));
+	pr_err("ISPIFDBG set_vfe_info num_vfe %d\n", ispif->vfe_info.num_vfe);
 
 	return 0;
 }
