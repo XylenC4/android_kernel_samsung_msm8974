@@ -47,18 +47,7 @@ struct ss_vib {
 	int timeout;
 	int intensity;
 	int timevalue;
-	bool hw_on;		/* motor is currently driven */
-	ktime_t on_since;	/* when the motor was last switched on */
 };
-
-/*
- * Optional floor for the pulse length. 0 (default) drives exactly the
- * requested duration, so user settings such as a 5 ms keyboard vibration are
- * honoured; raise it (e.g. 20) if very short pulses are too weak to feel.
- */
-static unsigned int min_on_ms;
-module_param(min_on_ms, uint, 0644);
-MODULE_PARM_DESC(min_on_ms, "Minimum vibration pulse length in ms");
 
 void vibe_set_intensity(int intensity)
 {
@@ -210,14 +199,8 @@ int vib_config_pwm_device(void)
 
 static void set_vibrator(struct ss_vib *vib)
 {
-	pr_debug("[VIB]: %s, value[%d]\n", __func__, vib->state);
+	pr_info("[VIB]: %s, value[%d]\n", __func__, vib->state);
 	if (vib->state) {
-		/*
-		 * Only switch the hardware on once: re-running the sequence while
-		 * on would enable the haptic regulator again without a matching
-		 * disable. A repeated request just re-arms the timer below.
-		 */
-		if (!vib->hw_on) {
 		if(vibrator_drvdata.is_pmic_vib_pwm){ //PMIC PWM
 			gpio_set_value(vibrator_drvdata.vib_pwm_gpio, \
 					VIBRATION_ON);
@@ -262,12 +245,9 @@ static void set_vibrator(struct ss_vib *vib)
 		gpio_direction_output(vibrator_drvdata.vib_en_gpio,VIBRATION_ON);
 		gpio_set_value(vibrator_drvdata.vib_en_gpio,VIBRATION_ON);
 #endif
-		vib->hw_on = true;
-		vib->on_since = ktime_get();
-		}
 		hrtimer_start(&vib->vib_timer, ktime_set(vib->timevalue / 1000,
 			(vib->timevalue % 1000) * 1000000),HRTIMER_MODE_REL);
-	} else if (vib->hw_on) {
+	} else {
 		if(vibrator_drvdata.is_pmic_vib_pwm){  //PMIC PWM 
 			gpio_set_value(vibrator_drvdata.vib_pwm_gpio, \
 					VIBRATION_OFF);
@@ -306,61 +286,34 @@ static void set_vibrator(struct ss_vib *vib)
 		gpio_direction_output(vibrator_drvdata.vib_en_gpio,VIBRATION_OFF);
 		gpio_set_value(vibrator_drvdata.vib_en_gpio,VIBRATION_OFF);
 #endif
-		vib->hw_on = false;
 	}
 }
 
-/*
- * Apply requests synchronously (sysfs writes run in process context).
- * Deferring them to the work item let an "on" and the following "off" of a
- * short pulse coalesce into a single work run that only saw "off", so the
- * pulse was lost. The work item is now only used by the hrtimer to switch
- * the motor off when a pulse ends.
- */
 static void vibrator_enable(struct timed_output_dev *dev, int value)
 {
 	struct ss_vib *vib = container_of(dev, struct ss_vib, timed_dev);
 
-	hrtimer_cancel(&vib->vib_timer);
-	/* a pending timer-off must not undo this request */
-	cancel_work_sync(&vib->work);
-
 	mutex_lock(&vib->lock);
-	if (value == 0) {
-		if (vib->hw_on && min_on_ms) {
-			s64 on_us = ktime_us_delta(ktime_get(), vib->on_since);
-			s64 min_us = (s64)min_on_ms * 1000;
+	hrtimer_cancel(&vib->vib_timer);
 
-			if (on_us < min_us) {
-				/* finish the minimum pulse, then the timer turns it off */
-				hrtimer_start(&vib->vib_timer,
-					ns_to_ktime((min_us - on_us) * 1000),
-					HRTIMER_MODE_REL);
-				mutex_unlock(&vib->lock);
-				return;
-			}
-		}
-		pr_debug("[VIB]: OFF\n");
+	if (value == 0) {
+		pr_info("[VIB]: OFF\n");
 		vib->state = 0;
 	} else {
-		if (value < (int)min_on_ms)
-			value = min_on_ms;
-		pr_debug("[VIB]: ON, Duration : %d msec, intensity : %d\n",
+		pr_info("[VIB]: ON, Duration : %d msec, intensity : %d\n",
 			value, vib->intensity);
 		vib->state = 1;
 		vib->timevalue = value;
 	}
-	set_vibrator(vib);
 	mutex_unlock(&vib->lock);
+	queue_work(vib->queue, &vib->work);
 }
 
 static void ss_vibrator_update(struct work_struct *work)
 {
 	struct ss_vib *vib = container_of(work, struct ss_vib, work);
 
-	mutex_lock(&vib->lock);
 	set_vibrator(vib);
-	mutex_unlock(&vib->lock);
 }
 
 static int vibrator_get_time(struct timed_output_dev *dev)
@@ -394,10 +347,8 @@ static int ss_vibrator_suspend(struct device *dev)
 	hrtimer_cancel(&vib->vib_timer);
 	cancel_work_sync(&vib->work);
 	/* turn-off vibrator */
-	mutex_lock(&vib->lock);
 	vib->state = 0;
 	set_vibrator(vib);
-	mutex_unlock(&vib->lock);
 
 #if defined(CONFIG_MOTOR_DRV_MAX77803)
 	max77803_vibtonz_en(0);
