@@ -227,6 +227,9 @@ endif
 
 ifneq ($(CONFIG_BCM4339),)
   DHDCFLAGS += -DBCM4339_CHIP -DHW_OOB
+  # cfg80211 scheduled scan (PNO): lets Android find and rejoin saved
+  # networks while the screen is off
+  DHDCFLAGS += -DWL_SCHED_SCAN
   DHDCFLAGS += -DUSE_CID_CHECK
   DHDCFLAGS += -DENABLE_BCN_LI_BCN_WAKEUP
   DHDCFLAGS += -DUSE_SDIOFIFO_IOVAR
