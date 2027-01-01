@@ -72,6 +72,25 @@
 #if (LINUX_VERSION_CODE > KERNEL_VERSION(3, 13, 0)) || defined(WL_VENDOR_EXT_SUPPORT)
 #include <wl_cfgvendor.h>
 #endif /* (LINUX_VERSION_CODE > KERNEL_VERSION(3, 13, 0)) || defined(WL_VENDOR_EXT_SUPPORT) */
+
+#ifdef WL_HANG_VENDOR_EVENT
+/* These values must match hardware/broadcom/wlan/bcmdhd/wifi_hal */
+#define WL_VENDOR_OUI_BRCM		0x001018	/* BRCM_OUI */
+#define WL_VENDOR_SUBCMD_HANGED		33	/* BRCM_VENDOR_EVENT_HANGED */
+#define WL_LOGGER_ATTR_HANG_REASON	19	/* LOGGER_ATTRIBUTE_HANG_REASON */
+
+enum {
+	WL_VENDOR_EVENT_IDX_HANGED
+};
+
+static const struct nl80211_vendor_cmd_info wl_vendor_events[] = {
+	[WL_VENDOR_EVENT_IDX_HANGED] = {
+		.vendor_id = WL_VENDOR_OUI_BRCM,
+		.subcmd = WL_VENDOR_SUBCMD_HANGED
+	},
+};
+#endif /* WL_HANG_VENDOR_EVENT */
+
 #ifdef WL11U
 #if !defined(WL_ENABLE_P2P_IF) && !defined(WL_CFG80211_P2P_DEV_IF)
 #error You should enable 'WL_ENABLE_P2P_IF' or 'WL_CFG80211_P2P_DEV_IF' \
@@ -7828,6 +7847,11 @@ static s32 wl_setup_wiphy(struct wireless_dev *wdev, struct device *sdiofunc_dev
 #endif /* (LINUX_VERSION_CODE > KERNEL_VERSION(3, 13, 0)) || defined(WL_VENDOR_EXT_SUPPORT) */
 
 
+#ifdef WL_HANG_VENDOR_EVENT
+	wdev->wiphy->vendor_events = wl_vendor_events;
+	wdev->wiphy->n_vendor_events = ARRAY_SIZE(wl_vendor_events);
+#endif /* WL_HANG_VENDOR_EVENT */
+
 	/* Now we can register wiphy with cfg80211 module */
 	err = wiphy_register(wdev->wiphy);
 	if (unlikely(err < 0)) {
@@ -12439,6 +12463,38 @@ s32 wl_cfg80211_up(void *para)
 	return err;
 }
 
+#ifdef WL_HANG_VENDOR_EVENT
+/*
+ * Tell the Android Wi-Fi HAL (libwifi-hal-bcm) that the dongle is dead. It
+ * passes this on as a subsystem restart, and the framework then takes wlan0
+ * down and up again, which reloads the firmware.
+ */
+static void wl_cfg80211_send_hang_event(struct wiphy *wiphy, u16 reason)
+{
+	struct sk_buff *skb;
+	char reason_str[sizeof("0xffff")];
+
+	snprintf(reason_str, sizeof(reason_str), "0x%04x", reason);
+
+	skb = cfg80211_vendor_event_alloc(wiphy, nla_total_size(sizeof(reason_str)),
+		WL_VENDOR_EVENT_IDX_HANGED, GFP_KERNEL);
+	if (!skb) {
+		WL_ERR(("no memory for HANG vendor event\n"));
+		return;
+	}
+
+	/* The HAL reads the reason as a NUL terminated string */
+	if (nla_put_string(skb, WL_LOGGER_ATTR_HANG_REASON, reason_str)) {
+		WL_ERR(("HANG vendor event does not fit\n"));
+		kfree_skb(skb);
+		return;
+	}
+
+	WL_ERR(("HANG vendor event sent, reason=%s\n", reason_str));
+	cfg80211_vendor_event(skb, GFP_KERNEL);
+}
+#endif /* WL_HANG_VENDOR_EVENT */
+
 /* Private Event to Supplicant with indication that chip hangs */
 int wl_cfg80211_hang(struct net_device *dev, u16 reason)
 {
@@ -12474,6 +12530,9 @@ int wl_cfg80211_hang(struct net_device *dev, u16 reason)
 	if (cfg != NULL) {
 		wl_link_down(cfg);
 	}
+#ifdef WL_HANG_VENDOR_EVENT
+	wl_cfg80211_send_hang_event(bcmcfg_to_wiphy(cfg), reason);
+#endif /* WL_HANG_VENDOR_EVENT */
 	return 0;
 }
 
