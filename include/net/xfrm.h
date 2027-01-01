@@ -162,6 +162,7 @@ struct xfrm_state {
 		xfrm_address_t	saddr;
 		int		header_len;
 		int		trailer_len;
+		u32		output_mark;
 	} props;
 
 	struct xfrm_lifetime_cfg lft;
@@ -285,7 +286,8 @@ struct xfrm_policy_afinfo {
 	void			(*garbage_collect)(struct net *net);
 	struct dst_entry	*(*dst_lookup)(struct net *net, int tos,
 					       const xfrm_address_t *saddr,
-					       const xfrm_address_t *daddr);
+					       const xfrm_address_t *daddr,
+					      u32 mark);
 	int			(*get_saddr)(struct net *net, xfrm_address_t *saddr, xfrm_address_t *daddr);
 	void			(*decode_session)(struct sk_buff *skb,
 						  struct flowi *fl,
@@ -1342,6 +1344,24 @@ struct xfrm6_tunnel {
 	struct xfrm6_tunnel __rcu *next;
 	int priority;
 };
+
+#ifdef CONFIG_XFRM_VTI
+extern bool xfrm_vti_input_mark(struct net *net, const struct sk_buff *skb,
+				unsigned int family, u32 *mark);
+extern int xfrm_vti_rcv(struct sk_buff *skb, struct xfrm_state *x);
+#else
+static inline bool xfrm_vti_input_mark(struct net *net,
+				       const struct sk_buff *skb,
+				       unsigned int family, u32 *mark)
+{
+	return false;
+}
+
+static inline int xfrm_vti_rcv(struct sk_buff *skb, struct xfrm_state *x)
+{
+	return 0;
+}
+#endif
 
 extern void xfrm_init(void);
 extern void xfrm4_init(int rt_hash_size);

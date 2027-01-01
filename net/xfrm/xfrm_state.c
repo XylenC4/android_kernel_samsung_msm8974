@@ -1142,6 +1142,7 @@ static struct xfrm_state *xfrm_state_clone(struct xfrm_state *orig, int *errp)
 	x->props.reqid = orig->props.reqid;
 	x->props.family = orig->props.family;
 	x->props.saddr = orig->props.saddr;
+	x->props.output_mark = orig->props.output_mark;
 
 	if (orig->aalg) {
 		x->aalg = xfrm_algo_auth_clone(orig->aalg);
@@ -1333,6 +1334,13 @@ out:
 		}
 		if (!use_spi && memcmp(&x1->sel, &x->sel, sizeof(x1->sel)))
 			memcpy(&x1->sel, &x->sel, sizeof(x1->sel));
+		if (x->props.output_mark) {
+			/* Existing bundles have to look up their route again */
+			spin_lock_bh(&xfrm_state_lock);
+			x1->props.output_mark = x->props.output_mark;
+			__xfrm_state_bump_genids(x1);
+			spin_unlock_bh(&xfrm_state_lock);
+		}
 		memcpy(&x1->lft, &x->lft, sizeof(x1->lft));
 		x1->km.dying = 0;
 
