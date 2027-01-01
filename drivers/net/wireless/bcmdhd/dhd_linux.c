@@ -5155,6 +5155,17 @@ dhd_preinit_ioctls(dhd_pub_t *dhd)
 	_dhd_tdls_enable(dhd, true, false, NULL);
 #endif /* CUSTOMER_HW4 */
 #endif /* WLTDLS */
+#ifdef WL_TDLS_OFF
+	/* Do not rely on the firmware default */
+	if (FW_SUPPORTED(dhd, tdls)) {
+		uint32 tdls_off = 0;
+
+		bcm_mkiovar("tdls_enable", (char *)&tdls_off, sizeof(tdls_off),
+			iovbuf, sizeof(iovbuf));
+		ret = dhd_wl_ioctl_cmd(dhd, WLC_SET_VAR, iovbuf, sizeof(iovbuf), TRUE, 0);
+		DHD_ERROR(("%s: TDLS disabled, ret=%d\n", __FUNCTION__, ret));
+	}
+#endif /* WL_TDLS_OFF */
 
 #ifdef DHD_ENABLE_LPC
 	/* Set lpc 1 */
