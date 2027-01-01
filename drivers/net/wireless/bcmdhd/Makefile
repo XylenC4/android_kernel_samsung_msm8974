@@ -230,6 +230,8 @@ ifneq ($(CONFIG_BCM4339),)
   # cfg80211 scheduled scan (PNO): lets Android find and rejoin saved
   # networks while the screen is off
   DHDCFLAGS += -DWL_SCHED_SCAN
+  # Report a dongle hang to the Wi-Fi HAL, so Android restarts Wi-Fi
+  DHDCFLAGS += -DWL_HANG_VENDOR_EVENT
   DHDCFLAGS += -DUSE_CID_CHECK
   DHDCFLAGS += -DENABLE_BCN_LI_BCN_WAKEUP
   DHDCFLAGS += -DUSE_SDIOFIFO_IOVAR
