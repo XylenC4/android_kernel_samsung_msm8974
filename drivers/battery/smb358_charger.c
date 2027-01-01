@@ -544,6 +544,86 @@ static void smb358_aicl_calibrate(struct i2c_client *client)
 #endif
 #endif
 
+/*
+ * The charger lowers its input current while the supply voltage sags and keeps
+ * the result until AICL is restarted. A short dip, for example a contact that
+ * bounces while the plug goes in, would limit the current until the next plug
+ * event. Measure again a few times soon after that, and then once a minute.
+ */
+#define AICL_RETRY_BELOW	1000	/* mA */
+#define AICL_FAST_RETRIES	4
+
+static void smb358_schedule_aicl_retry(struct sec_charger_info *charger)
+{
+	unsigned int delay = charger->aicl_retries < AICL_FAST_RETRIES ? 5 : 60;
+
+	schedule_delayed_work(&charger->aicl_work, delay * HZ);
+}
+
+static bool smb358_aicl_retry_wanted(struct sec_charger_info *charger)
+{
+	return charger->is_charging &&
+	       charger->cable_type != POWER_SUPPLY_TYPE_BATTERY &&
+	       !(charger->pdata->chg_functions_setting &
+		 SEC_CHARGER_NO_GRADUAL_CHARGING_CURRENT) &&
+	       charger->pdata->charging_current[charger->cable_type]
+			.input_current_limit > AICL_RETRY_BELOW;
+}
+
+static void smb358_aicl_work(struct work_struct *work)
+{
+	struct sec_charger_info *charger =
+		container_of(work, struct sec_charger_info, aicl_work.work);
+	union power_supply_propval val;
+	int before, after = 0, i;
+	u8 data = 0;
+
+	if (!smb358_aicl_retry_wanted(charger))
+		return;
+
+	/* Leave a measurement alone that has not finished */
+	if (smb358_i2c_read(charger->client, SMB358_STATUS_E, &data) < 0 ||
+	    !(data & 0x10)) {
+		charger->aicl_retries++;
+		smb358_schedule_aicl_retry(charger);
+		return;
+	}
+	before = smb358_get_aicl_current(data & 0x1F);
+	if (before >= AICL_RETRY_BELOW) {
+		charger->aicl_retries = 0;
+		schedule_delayed_work(&charger->aicl_work, 60 * HZ);
+		return;
+	}
+
+	smb358_set_command(charger->client, SMB358_VARIOUS_FUNCTIONS, 0x81);
+	smb358_set_command(charger->client, SMB358_VARIOUS_FUNCTIONS, 0x95);
+	charger->aicl_retries++;
+
+	for (i = 0; i < 10; i++) {
+		msleep(200);
+		if (!smb358_aicl_retry_wanted(charger))
+			return;
+		if (smb358_i2c_read(charger->client, SMB358_STATUS_E,
+				    &data) >= 0 && (data & 0x10)) {
+			after = smb358_get_aicl_current(data & 0x1F);
+			break;
+		}
+	}
+
+	if (after != before)
+		pr_info("%s: input current %d -> %d mA (try %u)\n", __func__,
+			before, after, charger->aicl_retries);
+
+	if (after >= AICL_RETRY_BELOW) {
+		charger->is_slow_charging = false;
+		val.intval = 0;
+		psy_do_property("battery", set,
+			POWER_SUPPLY_PROP_CHARGE_TYPE, val);
+	}
+	/* Also after a success: a later dip lowers the current again */
+	smb358_schedule_aicl_retry(charger);
+}
+
 static void smb358_check_slow_charging(struct work_struct *work)
 {
 	struct sec_charger_info *charger =
@@ -627,6 +707,9 @@ static void smb358_check_slow_charging(struct work_struct *work)
 	psy_do_property("battery", set,
 		POWER_SUPPLY_PROP_CHARGE_TYPE, val);
 
+	charger->aicl_retries = 0;
+	if (smb358_aicl_retry_wanted(charger))
+		smb358_schedule_aicl_retry(charger);
 }
 static void smb358_charger_function_control(
 				struct i2c_client *client)
@@ -1889,6 +1972,7 @@ static int __devinit smb358_charger_probe(
 
 	INIT_DEFERRABLE_WORK(&charger->slow_work,
 		smb358_check_slow_charging);
+	INIT_DEFERRABLE_WORK(&charger->aicl_work, smb358_aicl_work);
 
 	if (charger->pdata->chg_irq) {
 		INIT_DEFERRABLE_WORK(
