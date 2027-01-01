@@ -620,6 +620,9 @@ static void smb358_aicl_work(struct work_struct *work)
 		psy_do_property("battery", set,
 			POWER_SUPPLY_PROP_CHARGE_TYPE, val);
 	}
+	if (after != before)
+		power_supply_changed(&charger->psy_chg);
+
 	/* Also after a success: a later dip lowers the current again */
 	smb358_schedule_aicl_retry(charger);
 }
@@ -706,6 +709,9 @@ static void smb358_check_slow_charging(struct work_struct *work)
 
 	psy_do_property("battery", set,
 		POWER_SUPPLY_PROP_CHARGE_TYPE, val);
+
+	/* Let Android read the measured input current */
+	power_supply_changed(&charger->psy_chg);
 
 	charger->aicl_retries = 0;
 	if (smb358_aicl_retry_wanted(charger))
