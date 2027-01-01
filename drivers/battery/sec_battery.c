@@ -134,6 +134,15 @@ static enum power_supply_property sec_power_props[] = {
 #endif
 };
 
+/* Android tells fast from slow charging by current_max (uA) */
+static enum power_supply_property sec_wired_props[] = {
+	POWER_SUPPLY_PROP_ONLINE,
+#if defined(CONFIG_QPNP_CHARGER)
+	POWER_SUPPLY_PROP_PRESENT,
+#endif
+	POWER_SUPPLY_PROP_CURRENT_MAX,
+};
+
 static enum power_supply_property sec_ps_props[] = {
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_ONLINE,
@@ -4090,15 +4099,26 @@ static int sec_bat_get_property(struct power_supply *psy,
 	return 0;
 }
 
+/* Input current the charger really takes, in uA; 0 without a cable */
+static int sec_bat_get_input_current(struct sec_battery_info *battery)
+{
+	union power_supply_propval value = { .intval = 0 };
+
+	if (battery->cable_type == POWER_SUPPLY_TYPE_BATTERY)
+		return 0;
+
+	psy_do_property(battery->pdata->charger_name, get,
+			POWER_SUPPLY_PROP_CURRENT_MAX, value);
+	return value.intval * 1000;
+}
+
 static int sec_usb_get_property(struct power_supply *psy,
 				enum power_supply_property psp,
 				union power_supply_propval *val)
 {
 	struct sec_battery_info *battery =
 		container_of(psy, struct sec_battery_info, psy_usb);
-#if defined(CONFIG_QPNP_CHARGER)
-	union power_supply_propval value;
-#endif
+
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
 		if ((battery->health == POWER_SUPPLY_HEALTH_OVERVOLTAGE) ||
@@ -4130,12 +4150,10 @@ static int sec_usb_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_PRESENT:
 		val->intval = battery->cable_type == POWER_SUPPLY_TYPE_BATTERY ? 0 : 1;
 		break;
-	case POWER_SUPPLY_PROP_CURRENT_MAX:
-		psy_do_property(battery->pdata->charger_name, get,
-				POWER_SUPPLY_PROP_CURRENT_MAX, value);
-		val->intval = value.intval * 1000;
-		break;
 #endif
+	case POWER_SUPPLY_PROP_CURRENT_MAX:
+		val->intval = sec_bat_get_input_current(battery);
+		break;
 	default:
 		return -EINVAL;
 	}
@@ -4148,6 +4166,11 @@ static int sec_ac_get_property(struct power_supply *psy,
 {
 	struct sec_battery_info *battery =
 		container_of(psy, struct sec_battery_info, psy_ac);
+
+	if (psp == POWER_SUPPLY_PROP_CURRENT_MAX) {
+		val->intval = sec_bat_get_input_current(battery);
+		return 0;
+	}
 
 	if (psp != POWER_SUPPLY_PROP_ONLINE)
 		return -EINVAL;
@@ -5189,15 +5212,15 @@ static int __devinit sec_battery_probe(struct platform_device *pdev)
 	battery->psy_usb.type = POWER_SUPPLY_TYPE_USB,
 	battery->psy_usb.supplied_to = supply_list,
 	battery->psy_usb.num_supplicants = ARRAY_SIZE(supply_list),
-	battery->psy_usb.properties = sec_power_props,
-	battery->psy_usb.num_properties = ARRAY_SIZE(sec_power_props),
+	battery->psy_usb.properties = sec_wired_props,
+	battery->psy_usb.num_properties = ARRAY_SIZE(sec_wired_props),
 	battery->psy_usb.get_property = sec_usb_get_property,
 	battery->psy_ac.name = "ac",
 	battery->psy_ac.type = POWER_SUPPLY_TYPE_MAINS,
 	battery->psy_ac.supplied_to = supply_list,
 	battery->psy_ac.num_supplicants = ARRAY_SIZE(supply_list),
-	battery->psy_ac.properties = sec_power_props,
-	battery->psy_ac.num_properties = ARRAY_SIZE(sec_power_props),
+	battery->psy_ac.properties = sec_wired_props,
+	battery->psy_ac.num_properties = ARRAY_SIZE(sec_wired_props),
 	battery->psy_ac.get_property = sec_ac_get_property;
 	battery->psy_wireless.name = "wireless",
 	battery->psy_wireless.type = POWER_SUPPLY_TYPE_WIRELESS,
