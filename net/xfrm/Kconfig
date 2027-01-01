@@ -46,6 +46,17 @@ config XFRM_STATISTICS
 
 	  If unsure, say N.
 
+config XFRM_VTI
+	bool "Virtual tunnel interfaces for IPsec (vti and vti6)"
+	depends on INET && XFRM && IPV6=y
+	depends on INET_XFRM_MODE_TUNNEL && INET6_XFRM_MODE_TUNNEL
+	---help---
+	  Network devices that send and receive their packets through an
+	  IPsec tunnel, over IPv4 or IPv6. Android uses them for its built-in
+	  IKEv2 VPN if the kernel does not have XFRM interfaces.
+
+	  If unsure, say N.
+
 config XFRM_IPCOMP
 	tristate
 	select XFRM
