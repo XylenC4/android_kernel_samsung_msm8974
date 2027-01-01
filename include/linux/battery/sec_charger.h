@@ -98,6 +98,8 @@ struct sec_charger_info {
 	bool is_smartotg;
 #endif
 	struct delayed_work slow_work;
+	struct delayed_work aicl_work;
+	unsigned int aicl_retries;
 };
 
 bool sec_hal_chg_init(struct i2c_client *);
